@@ -3645,6 +3645,34 @@
         .rs-tap { cursor: pointer; } .rs-tap:active { transform: scale(0.96); } .guide-sec .rs-list { max-height: none; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
         .rs-list { display: grid; gap: 6px; margin-top: 4px; max-height: 55vh; overflow-y: auto; } .rs-item { background: rgba(30, 41, 59, 0.7); border-radius: 8px; padding: 5px 8px; font-size: 0.74rem; line-height: 1.45; } .rs-item b { color: #fde68a; } .rs-k { color: #94a3b8; } .fg-res-title { margin-top: 8px; font-weight: 800; color: #fde68a; font-size: 0.8rem; }
         /* 大廳導覽 */
+        /* 🆕 有新版本（12k）：上方置中的大按鈕 */
+        #update-banner {
+            position: fixed;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 9500;
+            padding: 10px 18px;
+            border-radius: 999px;
+            border: 2px solid #fde047;
+            background: linear-gradient(180deg, #15803d, #166534);
+            color: #f0fdf4;
+            font-family: inherit;
+            font-size: 0.9rem;
+            font-weight: 800;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+            cursor: pointer;
+            animation: gdo-pulse 1.4s ease-in-out infinite;
+        }
+        #update-banner small {
+            margin-left: 6px;
+            font-weight: 600;
+            opacity: 0.85;
+        }
+        #update-banner.hidden {
+            display: none;
+        }
+
         /* 👉 帶著做一次（12x）：四塊遮罩擋住框以外的地方，框裡照常可以按 */
         .gdo-block {
             position: fixed;
@@ -14465,7 +14493,68 @@
 // 12k. 手機安裝（PWA）：註冊離線快取、接住瀏覽器的「安裝」事件、設定頁的安裝說明
 //   能用的環境：https 網址、localhost（瀏覽器規定）；其他環境自動跳過，不影響遊戲
     // =========================================================================
-    const app = { deferredPrompt: null, swReady: false, installed: false };
+    const app = { deferredPrompt: null, swReady: false, installed: false, reg: null, newBuild: null };
+    // 📦 版本編號：打包時（tools/build.js）換成時間，例如 "20261203-0612"；開發版是 "dev"
+    //   2026-12-03 使用者：手機上傳後一直是舊版、分不出來 → 設定裡顯示版本編號；有新版就跳「點這裡更新」
+    const BUILD_ID = "20261203-0615";
+    const UPDATE_CHECK_EVERY = 5 * 60; // 秒
+
+    function getBuildLabel() {
+        return (typeof GAME_VERSION !== "undefined" ? GAME_VERSION : "") + "（" + (BUILD_ID.indexOf("__") === 0 ? "dev" : BUILD_ID) + "）";
+    }
+
+    // 問伺服器的 version.json（跳過所有快取）；不一樣就顯示更新按鈕
+    function checkForGameUpdate() {
+        if (BUILD_ID.indexOf("__") === 0 || typeof fetch !== "function" || typeof location === "undefined" || !/^https?:$/.test(location.protocol)) return;
+        fetch("version.json?t=" + Date.now(), { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((v) => {
+                // 編號是「年月日-時分」，字串比大小就是新舊；只有伺服器比較新才跳（只傳了 index.html、version.json 是舊的 → 不會一直跳）
+                if (!v || !v.build || !(String(v.build) > BUILD_ID)) return;
+                app.newBuild = v.build;
+                if (app.reg && typeof app.reg.update === "function") app.reg.update().catch(() => {});
+                showUpdateBanner();
+            })
+            .catch(() => {});
+    }
+
+    function showUpdateBanner() {
+        if (typeof document === "undefined" || !document.body || !app.newBuild) return;
+        // 打仗中不打擾：回到大廳／選單再顯示
+        if (typeof game !== "undefined" && ["PLAYING", "KO", "UPGRADE"].indexOf(game.state) >= 0) { setTimeout(showUpdateBanner, 3000); return; }
+        let b = document.querySelector ? document.querySelector("#update-banner") : null; // 動態產生的（打包檢查只看 getElementById）
+        if (!b) {
+            b = document.createElement("button");
+            b.type = "button";
+            b.id = "update-banner";
+            b.addEventListener("click", applyGameUpdate);
+            document.body.appendChild(b);
+        }
+        b.innerHTML = "🆕 <b>有新版本</b>，點這裡更新<small>（進度會先存好）</small>";
+        b.classList.remove("hidden");
+    }
+
+    function applyGameUpdate() {
+        try { if (typeof saveGameProgress === "function") saveGameProgress(); } catch (e) { /* 存不了也要更新 */ }
+        const go = () => { try { location.reload(); } catch (e) { /* 舊瀏覽器 */ } };
+        // 先讓離線快取換成新版再重新整理
+        if (app.reg && typeof app.reg.update === "function") app.reg.update().then(go, go);
+        else go();
+    }
+
+    function setupUpdateCheck() {
+        if (typeof window === "undefined" || typeof window.addEventListener !== "function" || typeof setInterval !== "function") return;
+        // 只在真的網址上檢查（開發版、本機檔案、測試環境都跳過；測試環境開計時器會讓程式不結束）
+        if (BUILD_ID.indexOf("__") === 0 || typeof location === "undefined" || !/^https?:$/.test(location.protocol || "")) return;
+        window.addEventListener("load", () => setTimeout(checkForGameUpdate, 2000));
+        // 手機切回來（從背景恢復，不會重新載入）→ 馬上檢查一次
+        if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForGameUpdate(); });
+        setInterval(checkForGameUpdate, UPDATE_CHECK_EVERY * 1000);
+        // 離線快取換新版之後：自動接手（下一次開啟就是新版）
+        if (typeof navigator !== "undefined" && navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+            navigator.serviceWorker.addEventListener("controllerchange", () => { if (app.newBuild) showUpdateBanner(); });
+        }
+    }
 
     function isAppStandalone() {
         try {
@@ -14508,6 +14597,7 @@
         window.addEventListener("load", () => {
             navigator.serviceWorker.register("sw.js").then((reg) => {
                 app.swReady = true;
+                app.reg = reg;
                 const urls = [location.href.split("#")[0]];
                 try {
                     (performance.getEntriesByType("resource") || []).forEach((r) => urls.push(r.name));
@@ -14551,6 +14641,7 @@
                 canUseOffline() ? "📴 離線可玩：準備中…" :
                 "📴 離線可玩：要用 https 網址才有（區網 http 網址不支援）");
         }
+        lines.push("📦 版本：" + getBuildLabel() + (app.newBuild ? "　🆕 有新版本（" + app.newBuild + "）" : ""));
         return btn + lines.map((l) => `<div class="set-note">${l}</div>`).join("");
     }
 
@@ -14563,6 +14654,7 @@
     }
 
     setupAppInstall();
+    setupUpdateCheck();
 
     // =========================================================================
 

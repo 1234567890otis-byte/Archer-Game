@@ -2,7 +2,7 @@
 //   策略：有網路 → 一律抓最新版（同時更新快取）；沒網路 → 用快取
 //   所以更新遊戲後，玩家只要有網路，下次開啟就是新版，不用手動清快取
 //   只在 https 或 localhost 生效（瀏覽器規定）；區網的 http://192.168.x.x 不會啟用
-const CACHE = "archer-of-god-v1";
+const CACHE = "archer-of-god-20261203-0615"; // 打包時換成版本編號（tools/build.js）：每次更新都是新快取，舊的在 activate 時刪掉
 const CORE = ["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
@@ -38,8 +38,11 @@ self.addEventListener("fetch", (e) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
     if (url.pathname.startsWith("/api/") || url.pathname === "/ws") return; // 主機存檔、連線對戰不快取
+    if (url.pathname.endsWith("/version.json")) return; // 檢查更新用：永遠直接問伺服器
+    // 2026-12-03：手機一直拿到舊版 → 網頁本身用 no-cache（每次都跟伺服器確認有沒有新版，沒變才用瀏覽器快取）
+    const fresh = req.mode === "navigate" || /\.(html|js|webmanifest)$/.test(url.pathname) || url.pathname.endsWith("/");
     e.respondWith(
-        fetch(req)
+        fetch(fresh ? new Request(req, { cache: "no-cache" }) : req)
             .then((res) => {
                 if (res && res.ok) {
                     const copy = res.clone();
